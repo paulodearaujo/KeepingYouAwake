@@ -1376,6 +1376,9 @@
         }
       }
     },
+    "Keep awake with the lid closed (needs a sudoers rule, see README)" : {
+      "comment" : "Keep awake with the lid closed (needs a sudoers rule, see README)"
+    },
     "OK" : {
       "comment" : "OK",
       "localizations" : {

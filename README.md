@@ -18,7 +18,51 @@ The app is a small wrapper around Apple's `caffeinate` command line utility. All
 
 ### Does it work on a MacBook with a closed lid?
 
-No. Because of _(sensible)_ macOS limitations and out of thermal considerations, KeepingYouAwake will only prevent sleep on desktop Macs and portable Macs with an open lid.
+Not by default. `caffeinate` cannot keep a portable Mac awake with its lid closed, so out of the box KeepingYouAwake only prevents sleep on desktop Macs and portable Macs with an open lid. This fork adds an opt-in setting for it; see [Keep awake with the lid closed](#keep-awake-with-the-lid-closed).
+
+## Keep awake with the lid closed
+
+When *Settings › Advanced › Keep awake with the lid closed* is enabled, every activation also runs `sudo -n /usr/bin/pmset -a disablesleep 1`, which stops the Mac from sleeping when the lid closes. When the activation ends (manually, when its duration is over, on quit, or when the app crashes) it runs `sudo -n /usr/bin/pmset -a disablesleep 0` to allow sleep again.
+
+`pmset` needs root, and the app never asks for your password. It relies on a sudoers rule that allows exactly these two commands and nothing else. Without the rule, the setting does nothing and the app logs an error.
+
+### Install the sudoers rule
+
+Run this once in Terminal. It writes the rule for your user, checks its syntax with `visudo` before installing it, and installs it owned by root with mode `440`:
+
+```sh
+f="$(mktemp)"
+printf '%s ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0\n' "$(whoami)" > "$f"
+sudo visudo -cf "$f"
+sudo install -o root -g wheel -m 440 "$f" /etc/sudoers.d/keepingyouawake-lid-closed
+rm "$f"
+```
+
+Only run the `install` line if `visudo -cf` reports `parsed OK`; a broken file in `/etc/sudoers.d` can lock you out of `sudo`.
+
+Check that the rule works without a password (this command allows sleep, so it is safe to run at any time):
+
+```sh
+sudo -k; sudo -n /usr/bin/pmset -a disablesleep 0 && echo "rule works"
+```
+
+Then enable *Keep awake with the lid closed* in *Settings › Advanced*. It applies from the next activation.
+
+### Remove the sudoers rule
+
+Turn the setting off, make sure sleep is allowed again, and delete the file:
+
+```sh
+sudo /usr/bin/pmset -a disablesleep 0
+sudo rm /etc/sudoers.d/keepingyouawake-lid-closed
+```
+
+### Caveats
+
+- **The flag is global.** `disablesleep` is a system-wide setting, not a per-process assertion like `caffeinate`. While an activation is running it affects the whole system, not just the lid, and other apps or users see sleep as disabled. Check the current value with `pmset -g | grep SleepDisabled`.
+- **Heat.** A closed lid traps heat. A fanless MacBook Air throttles its CPU when it gets hot, so long, heavy workloads run slower with the lid closed. Do not leave it in a bag or on a soft surface.
+- **Battery deactivation still applies.** If the battery threshold setting deactivates KeepingYouAwake, the activation ends and the Mac sleeps with the lid closed as usual.
+- **Reboots are unverified.** Whether `disablesleep 1` survives a reboot or a forced power-off in the middle of an activation has not been tested. If the Mac refuses to sleep afterwards, run `sudo /usr/bin/pmset -a disablesleep 0`.
 
 ## Is this dangerous?
 
