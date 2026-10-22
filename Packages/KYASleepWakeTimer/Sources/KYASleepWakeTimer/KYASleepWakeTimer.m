@@ -85,6 +85,8 @@ static NSString * const KYALidClosedScript =
     // Spawn caffeinate
     [self spawnCaffeinateTaskForTimeInterval:timeInterval];
 
+    // Re-scheduling while active must not orphan the running lid closed task.
+    [self terminateLidClosedTask];
     if([NSUserDefaults.standardUserDefaults kya_shouldKeepAwakeWithLidClosed])
     {
         [self spawnLidClosedTask];
