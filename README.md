@@ -24,29 +24,9 @@ Not by default. `caffeinate` cannot keep a portable Mac awake with its lid close
 
 When *Settings › Advanced › Keep awake with the lid closed* is enabled, every activation also runs `sudo -n /usr/bin/pmset -a disablesleep 1`, which stops the Mac from sleeping when the lid closes. When the activation ends (manually, when its duration is over, on quit, or when the app crashes) it runs `sudo -n /usr/bin/pmset -a disablesleep 0` to allow sleep again.
 
-`pmset` needs root, and the app never asks for your password. It relies on a sudoers rule that allows exactly these two commands and nothing else. Without the rule, the setting does nothing and the app logs an error.
+`pmset` needs root. The app runs it through a sudoers rule that allows exactly these two commands and nothing else, the same approach as Amphetamine's Power Protect. The first time you turn the setting on, macOS asks for an administrator's password and the app installs the rule at `/etc/sudoers.d/keepingyouawake-lid-closed` (checked with `visudo` first, owned by root, mode `440`). If you cancel, the setting stays off. It applies from the next activation.
 
-### Install the sudoers rule
-
-Run this once in Terminal. It writes the rule for your user, checks its syntax with `visudo` before installing it, and installs it owned by root with mode `440`:
-
-```sh
-f="$(mktemp)"
-printf '%s ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0\n' "$(whoami)" > "$f"
-sudo visudo -cf "$f"
-sudo install -o root -g wheel -m 440 "$f" /etc/sudoers.d/keepingyouawake-lid-closed
-rm "$f"
-```
-
-Only run the `install` line if `visudo -cf` reports `parsed OK`; a broken file in `/etc/sudoers.d` can lock you out of `sudo`.
-
-Check that the rule works without a password (this command allows sleep, so it is safe to run at any time):
-
-```sh
-sudo -k; sudo -n /usr/bin/pmset -a disablesleep 0 && echo "rule works"
-```
-
-Then enable *Keep awake with the lid closed* in *Settings › Advanced*. It applies from the next activation.
+Running `sudo` needs the app outside the App Sandbox, so this fork is built without it. Its settings therefore live in `~/Library/Preferences/info.marcel-dierkes.KeepingYouAwake.plist` instead of the app's container, and automatic update checks are off: an official update would replace the fork.
 
 ### Remove the sudoers rule
 

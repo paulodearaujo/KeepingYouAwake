@@ -17,11 +17,21 @@ NSTimeInterval const KYASleepWakeTimeIntervalIndefinite = 0;
 // restores it when the session ends or when the app ($1) is gone, even after a
 // crash. The traps come first so a TERM while the flag is being set still
 // restores it; `wait` (unlike a foreground sleep) lets the TERM trap run at once.
+#define KYA_DISABLE_SLEEP "/usr/bin/pmset -a disablesleep 1"
+#define KYA_ALLOW_SLEEP "/usr/bin/pmset -a disablesleep 0"
+
 static NSString * const KYALidClosedScript =
-    @"trap '/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0' EXIT\n"
+    @"trap '/usr/bin/sudo -n " KYA_ALLOW_SLEEP "' EXIT\n"
     @"trap 'exit 0' TERM INT HUP\n"
-    @"/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 1 || exit 1\n"
+    @"/usr/bin/sudo -n " KYA_DISABLE_SLEEP " || exit 1\n"
     @"while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 2 & wait $!; done\n";
+
+/// The rule is the user's own, by ID (digits only: sudo skips files whose
+/// names contain a dot, so the installer's temporary file is never read).
+static NSString *KYALidClosedRulePath(void)
+{
+    return [NSString stringWithFormat:@"/private/etc/sudoers.d/keepingyouawake-lid-closed-%u", getuid()];
+}
 
 @interface KYASleepWakeTimer ()
 @property (copy, nonatomic, readwrite) NSDate *fireDate;
@@ -169,6 +179,42 @@ static NSString * const KYALidClosedScript =
     self.lidClosedTask = nil;
     [task terminate];
     [task waitUntilExit];
+}
+
++ (BOOL)ensureLidClosedRule:(NSError **)error
+{
+    NSAssert(NSThread.isMainThread, @"The password dialog is modal on the main thread.");
+    // `sudo -n -l` cannot tell whether the rule exists: it asks for a password
+    // while any of the user's rules needs one. Only root can create files in
+    // /etc/sudoers.d, and only this installer writes this one.
+    Auto path = KYALidClosedRulePath();
+    if([NSFileManager.defaultManager fileExistsAtPath:path]) return YES;
+
+    // The temporary file is made by root inside /etc/sudoers.d, which no
+    // other user can write to, checked by visudo and renamed into place.
+    Auto shell = [NSString stringWithFormat:
+        @"f=$(/usr/bin/mktemp /private/etc/sudoers.d/.kya.XXXXXX) && "
+        @"/usr/bin/printf '#%u ALL=(root) NOPASSWD: " KYA_DISABLE_SLEEP ", " KYA_ALLOW_SLEEP "\\n' > \"$f\" && "
+        @"/usr/sbin/visudo -cf \"$f\" >/dev/null && /bin/chmod 440 \"$f\" && /bin/mv -f \"$f\" %@; "
+        @"s=$?; /bin/rm -f \"$f\"; exit $s",
+        getuid(), path];
+    Auto quoted = [[shell stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]
+                   stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
+    Auto source = [NSString stringWithFormat:@"do shell script \"%@\" with administrator privileges", quoted];
+
+    NSDictionary<NSString *, id> *scriptError = nil;
+    [[[NSAppleScript alloc] initWithSource:source] executeAndReturnError:&scriptError];
+    if(scriptError == nil) return YES;
+
+    if(error)
+    {
+        // -128: the user cancelled the password dialog.
+        BOOL cancelled = [scriptError[NSAppleScriptErrorNumber] integerValue] == -128;
+        *error = cancelled ? nil : [NSError errorWithDomain:@"KYASleepWakeTimer" code:1 userInfo:@{
+            NSLocalizedDescriptionKey: @"The lid closed rule could not be installed.",
+            NSLocalizedFailureReasonErrorKey: scriptError[NSAppleScriptErrorMessage] ?: @""}];
+    }
+    return NO;
 }
 
 - (void)terminateCaffeinateTask
